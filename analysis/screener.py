@@ -42,6 +42,27 @@ def _ps_diag(gate: str):
     with _pre_surge_diag_lock:
         _pre_surge_diag[gate] = _pre_surge_diag.get(gate, 0) + 1
 
+# ── 스캔 중 오류로 조용히 제외된 종목 집계 (디버깅용) ──────────────
+_scan_err: dict = {}
+_scan_err_lock = _threading.Lock()
+
+def _scan_err_reset(key: str):
+    with _scan_err_lock:
+        _scan_err[key] = {'count': 0, 'last': ''}
+
+def _note_scan_err(key: str, exc):
+    with _scan_err_lock:
+        d = _scan_err.setdefault(key, {'count': 0, 'last': ''})
+        d['count'] += 1
+        d['last'] = str(exc)
+
+def _scan_err_report(key: str):
+    with _scan_err_lock:
+        d = _scan_err.get(key, {'count': 0, 'last': ''})
+    if d['count']:
+        print(f'[{key}] 오류로 조용히 제외된 종목 {d["count"]}건 '
+              f'(마지막 오류: {d["last"][:120]})')
+
 _NAVER_HDR = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
 
 # ETF·리츠·인덱스 펀드 이름 패턴 (수급주도·추천 스캔에서 제외)
@@ -1159,7 +1180,8 @@ def _check_buy_candidate(name, ticker):
             'reasons':        reasons,
             'sort_key':       score + (foreign_days + inst_days) * 0.1,
         }
-    except Exception:
+    except Exception as e:
+        _note_scan_err('매수후보스캔', e)
         return None
 
 
@@ -1172,6 +1194,7 @@ def scan_buy_candidates(top_n=10, max_workers=8):
 
     # Phase 1: 캐시 기반 기술·펀더멘털 필터
     _prog_init('buy', len(ticker_list))
+    _scan_err_reset('매수후보스캔')
     phase1 = []
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {ex.submit(_check_buy_candidate, n, t): (n, t) for n, t in ticker_list}
@@ -1183,6 +1206,7 @@ def scan_buy_candidates(top_n=10, max_workers=8):
                 phase1.append(r)
 
     print(f'[매수후보스캔] Phase1(기술·펀더멘털) 통과: {len(phase1)}개')
+    _scan_err_report('매수후보스캔')
 
     # Phase 2: Naver 시총 3,000억↑ + 투자주의·경고·위험 제외
     def _naver_candidate_filter(r):
@@ -2412,7 +2436,8 @@ def _check_pre_surge(name, ticker):
             'cur_osc':        cur_osc,
             'sort_key':       inv_score * 2 + osc_score + bb_score,
         }
-    except Exception:
+    except Exception as e:
+        _note_scan_err('선취후보스캔', e)
         return None
 
 
@@ -2425,6 +2450,7 @@ def scan_pre_surge(top_n=10, max_workers=8):
 
     _prog_init('pre_surge', len(ticker_list))
     _ps_diag_reset()
+    _scan_err_reset('선취후보스캔')
     results = []
     with ThreadPoolExecutor(max_workers=max_workers) as ex:
         futures = {ex.submit(_check_pre_surge, n, t): (n, t) for n, t in ticker_list}
@@ -2443,5 +2469,6 @@ def scan_pre_surge(top_n=10, max_workers=8):
           f'수급통과={_d.get("inv_pass",0)} '
           f'최종통과={_d.get("final_pass",0)} '
           f'(대상종목={len(ticker_list)})')
+    _scan_err_report('선취후보스캔')
     results.sort(key=lambda x: x['sort_key'], reverse=True)
     return results[:top_n]

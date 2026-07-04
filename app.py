@@ -53,8 +53,9 @@ def _get_report_target_prices(reports):
                 prices.append(v)
     return prices
 
-_TICKER_PATH      = os.path.join(os.path.dirname(__file__), 'data', 'krx_tickers.json')
-_LAST_UPDATE_PATH = os.path.join(os.path.dirname(__file__), 'data', 'ticker_last_update.txt')
+
+# (종목 DB 경로 _TICKER_PATH·_LAST_UPDATE_PATH 는 아래 _DATA_DIR 정의 직후
+#  볼륨 경로로 한 번만 정의한다 — 중복 정의 제거)
 
 
 def _auto_update_tickers():
@@ -106,7 +107,7 @@ _BUY_CANDIDATE_CACHE_PATH  = os.path.join(_DATA_DIR, 'buy_candidate_cache.json')
 _SURGE_BUY_CACHE_PATH      = os.path.join(_DATA_DIR, 'surge_buy_cache.json')
 _PRE_SURGE_CACHE_PATH      = os.path.join(_DATA_DIR, 'pre_surge_cache.json')
 
-# 종목 DB — 볼륨 경로로 재정의 (line 56의 로컬 경로 override)
+# 종목 DB — 볼륨(_DATA_DIR) 경로로 정의 (Railway는 /data, 로컬은 ./data)
 _TICKER_PATH      = os.path.join(_DATA_DIR, 'krx_tickers.json')
 _LAST_UPDATE_PATH = os.path.join(_DATA_DIR, 'ticker_last_update.txt')
 _ALL_TICKER_PATH  = os.path.join(_DATA_DIR, 'krx_all_tickers.json')
@@ -120,23 +121,19 @@ for _fname in ('krx_tickers.json', 'krx_all_tickers.json'):
         import shutil as _shutil
         _shutil.copy2(_loc, _vol)
 
-def _load_surge_cache():
-    if not os.path.exists(_SURGE_CACHE_PATH):
+def _load_cache(path):
+    """JSON 캐시 파일을 읽어 반환. 파일이 없으면 None, 읽기 오류면 로그 남기고 None."""
+    if not os.path.exists(path):
         return None
     try:
-        with open(_SURGE_CACHE_PATH, encoding='utf-8') as f:
+        with open(path, encoding='utf-8') as f:
             return json.load(f)
-    except Exception:
+    except Exception as e:
+        print(f'[캐시읽기오류] {os.path.basename(path)}: {e}')
         return None
 
-def _load_pre_surge_cache():
-    if not os.path.exists(_PRE_SURGE_CACHE_PATH):
-        return None
-    try:
-        with open(_PRE_SURGE_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_surge_cache():      return _load_cache(_SURGE_CACHE_PATH)
+def _load_pre_surge_cache():  return _load_cache(_PRE_SURGE_CACHE_PATH)
 
 def _run_surge_scan():
     """MA 반등 종목 + 급등 종목 스캔 후 surge_cache 저장 (pick_rec/sup는 각자 스케줄러 캐시 활용)"""
@@ -234,14 +231,7 @@ def _market_osc_scheduler():
             _run_osc_scan()
 
 
-def _load_osc_cache():
-    if not os.path.exists(_OSC_CACHE_PATH):
-        return None
-    try:
-        with open(_OSC_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_osc_cache():        return _load_cache(_OSC_CACHE_PATH)
 
 
 _osc_scanning             = False
@@ -498,14 +488,7 @@ threading.Thread(target=_cache_health_check, daemon=True).start()
 
 
 # ── 추천 종목 TOP 20 일일 캐시 ───────────────────────────────────
-def _load_recommend_cache():
-    if not os.path.exists(_RECOMMEND_CACHE_PATH):
-        return None
-    try:
-        with open(_RECOMMEND_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_recommend_cache():  return _load_cache(_RECOMMEND_CACHE_PATH)
 
 
 _RECOMMEND_ERROR_PATH = os.path.join(_DATA_DIR, 'recommend_error.txt')
@@ -561,14 +544,7 @@ threading.Thread(target=_recommend_scheduler, daemon=True).start()
 
 
 # ── 수급주도 종목 캐시 ────────────────────────────────────────────
-def _load_supply_cache():
-    if not os.path.exists(_SUPPLY_CACHE_PATH):
-        return None
-    try:
-        with open(_SUPPLY_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_supply_cache():     return _load_cache(_SUPPLY_CACHE_PATH)
 
 
 def _run_supply_scan():
@@ -618,14 +594,7 @@ threading.Thread(target=_supply_scheduler, daemon=True).start()
 
 
 # ── 매수후보(단기) 캐시 ───────────────────────────────────────
-def _load_buy_candidate_cache():
-    if not os.path.exists(_BUY_CANDIDATE_CACHE_PATH):
-        return None
-    try:
-        with open(_BUY_CANDIDATE_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_buy_candidate_cache(): return _load_cache(_BUY_CANDIDATE_CACHE_PATH)
 
 
 def _run_buy_candidate_scan():
@@ -666,14 +635,7 @@ threading.Thread(target=_buy_candidate_scheduler, daemon=True).start()
 
 
 # ── 급등주 매수후보 캐시 ──────────────────────────────────────
-def _load_surge_buy_cache():
-    if not os.path.exists(_SURGE_BUY_CACHE_PATH):
-        return None
-    try:
-        with open(_SURGE_BUY_CACHE_PATH, encoding='utf-8') as f:
-            return json.load(f)
-    except Exception:
-        return None
+def _load_surge_buy_cache():  return _load_cache(_SURGE_BUY_CACHE_PATH)
 
 
 def _run_surge_buy_scan():
