@@ -5,23 +5,41 @@ import json
 import os
 
 _krx_auth_done = False
+_krx_auth_failed_at = None
+_KRX_AUTH_RETRY_SEC = 1800   # 로그인 실패 후 재시도 간격(30분)
+
 
 def _ensure_krx_auth():
-    """pykrx 내부 세션을 KRX_ID/KRX_PW로 인증 (최초 1회)"""
-    global _krx_auth_done
+    """pykrx 내부 세션을 KRX_ID/KRX_PW로 인증 (최초 1회).
+    실패 시 30분 쿨다운 — 비밀번호 만료 등으로 막혔을 때 종목마다
+    로그인을 재시도해 캐시 빌드가 느려지고 로그가 폭주하는 것을 막는다."""
+    global _krx_auth_done, _krx_auth_failed_at
     if _krx_auth_done:
         return
+    if _krx_auth_failed_at is not None:
+        elapsed = (datetime.now() - _krx_auth_failed_at).total_seconds()
+        if elapsed < _KRX_AUTH_RETRY_SEC:
+            return
     try:
         krx_id = os.getenv('KRX_ID', '')
         krx_pw = os.getenv('KRX_PW', '')
         if not krx_id or not krx_pw:
+            _krx_auth_failed_at = datetime.now()
             return
         from pykrx.website.comm import webio
         from pykrx.website.comm.auth import build_krx_session
-        webio._session = build_krx_session(krx_id, krx_pw)
+        sess = build_krx_session(krx_id, krx_pw)
+        if sess is None:
+            raise RuntimeError('세션 생성 실패')
+        webio._session = sess
         _krx_auth_done = True
-    except Exception:
-        pass
+        _krx_auth_failed_at = None
+        print('[KRX] 로그인 성공 — 상세 수급(사모·연기금) 사용 가능')
+    except Exception as e:
+        if _krx_auth_failed_at is None:
+            print(f'[KRX] 로그인 실패 — {_KRX_AUTH_RETRY_SEC // 60}분간 재시도하지 않음 '
+                  f'(외국인·기관 수급은 네이버 폴백 사용): {str(e)[:80]}')
+        _krx_auth_failed_at = datetime.now()
 
 
 _TICKER_DB_PATH     = os.path.join(os.path.dirname(__file__), '..', 'data', 'krx_tickers.json')
