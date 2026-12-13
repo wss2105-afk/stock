@@ -244,101 +244,63 @@ def _find_col_idx(headers, *keywords):
     return None
 
 
+_NAVER_TREND_MAX_PAGE = 60   # 네이버 수급 API pageSize 상한 (61 이상이면 400)
+
+
 def _get_investor_naver(ticker, months=3):
-    """Naver Finance frgn 페이지에서 외국인·기관 순매수 스크래핑"""
+    """
+    네이버 증권 수급 API에서 외국인·기관 순매수(주) 수집.
+    (2026-12 네이버 금융 SPA 개편으로 frgn.naver HTML 수집이 깨져 API로 교체)
+    """
     import requests
-    from bs4 import BeautifulSoup
-    HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
-    records = []
-    page = 1
+    HEADERS = {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+        'Referer': 'https://m.stock.naver.com/',
+    }
+    url = f'https://m.stock.naver.com/api/stock/{ticker}/trend'
     limit = months * 22
-    foreign_idx = None
-    inst_idx = None
+    records = []
+    before = None   # 이 영업일 이전 구간 요청 (API는 pageSize 최대 60)
 
     while len(records) < limit:
-        url = f"https://finance.naver.com/item/frgn.naver?code={ticker}&page={page}"
+        params = {'pageSize': _NAVER_TREND_MAX_PAGE}
+        if before:
+            params['bizdate'] = before
         try:
-            res = requests.get(url, headers=HEADERS, timeout=10)
-            text = res.content.decode('euc-kr', errors='replace')
-            soup = BeautifulSoup(text, 'html.parser')
-
-            # 날짜 패턴(YYYY.MM.DD)이 있는 행을 포함한 테이블 자동 탐색
-            target_table = None
-            for tbl in soup.find_all('table'):
-                rows = tbl.find_all('tr')
-                for tr in rows:
-                    tds = tr.find_all('td')
-                    if tds and len(tds) >= 5:
-                        first = tds[0].get_text(strip=True)
-                        if len(first) == 10 and first.count('.') == 2:
-                            target_table = tbl
-                            break
-                if target_table:
-                    break
-
-            if target_table is None:
-                break
-
-            # 첫 페이지에서 TD 수 기반으로 컬럼 인덱스 확정 (colspan 오염 없는 신뢰 방법)
-            if page == 1 or foreign_idx is None or inst_idx is None:
-                for tr in target_table.find_all('tr'):
-                    tds = tr.find_all('td')
-                    if not tds:
-                        continue
-                    first = tds[0].get_text(strip=True)
-                    if len(first) == 10 and first.count('.') == 2:
-                        n = len(tds)
-                        # 실제 확인된 9TD 구조:
-                        # 날짜|종가|전일비|전일비율|거래량|외국인순매수|기관순매수|외국인보유|외국인지분율
-                        # 8TD 구조 (전일비율 없는 경우):
-                        # 날짜|종가|전일비|거래량|외국인순매수|기관순매수|외국인보유|외국인지분율
-                        if n >= 9:
-                            foreign_idx = 5; inst_idx = 6
-                        elif n == 8:
-                            foreign_idx = 4; inst_idx = 5
-                        else:
-                            foreign_idx = 4; inst_idx = None  # 기관 데이터 없음
-                        print(f'[frgn] ticker={ticker} TD수={n} foreign={foreign_idx} inst={inst_idx}')
-                        break
-
-            if foreign_idx is None:
-                break
-
-            found = False
-            for tr in target_table.find_all('tr'):
-                tds = tr.find_all('td')
-                if len(tds) < foreign_idx + 1:
-                    continue
-                date_str = tds[0].get_text(strip=True)
-                if len(date_str) != 10 or date_str.count('.') != 2:
-                    continue
-
-                foreign_net = _parse_naver_num(tds[foreign_idx].get_text(strip=True))
-                inst_net = (
-                    _parse_naver_num(tds[inst_idx].get_text(strip=True))
-                    if inst_idx is not None and inst_idx < len(tds) else 0
-                )
-
-                records.append({
-                    'date': date_str,
-                    '외국인합계': foreign_net,
-                    '기관합계':   inst_net,
-                })
-                found = True
-
-            if not found:
-                break
-            page += 1
+            res = requests.get(url, headers=HEADERS, timeout=10, params=params)
+            rows = res.json()
         except Exception:
             break
+
+        if not isinstance(rows, list) or not rows:
+            break
+
+        found = 0
+        for row in rows:
+            date_str = (row.get('bizdate') or '').strip()
+            if len(date_str) != 8 or not date_str.isdigit():
+                continue
+            records.append({
+                'date': date_str,
+                '외국인합계': _parse_naver_num(str(row.get('foreignerPureBuyQuant', '0'))),
+                '기관합계':   _parse_naver_num(str(row.get('organPureBuyQuant', '0'))),
+            })
+            found += 1
+
+        if not found:
+            break
+        next_before = records[-1]['date']
+        if next_before == before:   # 더 과거 데이터 없음
+            break
+        before = next_before
 
     if not records:
         return pd.DataFrame()
 
     df = pd.DataFrame(records)
-    df['date'] = pd.to_datetime(df['date'], format='%Y.%m.%d', errors='coerce')
+    df['date'] = pd.to_datetime(df['date'], format='%Y%m%d', errors='coerce')
     df = df.dropna(subset=['date']).set_index('date').sort_index()
-    return df
+    return df.tail(limit)   # 60일 단위 수집이라 요청 기간보다 길 수 있음
 
 
 def get_supply_zone(ticker, months=6):
