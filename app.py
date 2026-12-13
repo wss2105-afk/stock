@@ -74,10 +74,14 @@ def _auto_update_tickers():
             if last != this_week:
                 try:
                     from update_tickers import update
-                    update()
-                    with open(_LAST_UPDATE_PATH, 'w') as f:
-                        f.write(this_week)
-                    print(f'[{this_week}] 종목 DB 자동 갱신 완료')
+                    # 수집량 미달 시 update()가 저장을 생략하고 False 반환 →
+                    # 주차 플래그를 쓰지 않아 다음 주에 다시 시도한다
+                    if update():
+                        with open(_LAST_UPDATE_PATH, 'w') as f:
+                            f.write(this_week)
+                        print(f'[{this_week}] 종목 DB 자동 갱신 완료')
+                    else:
+                        print(f'[{this_week}] 종목 DB 갱신 실패(수집량 미달) — 기존 DB 유지')
                 except Exception as e:
                     print(f'종목 DB 갱신 오류: {e}')
             # 이번 시간대 처리 완료 — 70분 대기 후 다음 루프
@@ -113,13 +117,29 @@ _LAST_UPDATE_PATH = os.path.join(_DATA_DIR, 'ticker_last_update.txt')
 _ALL_TICKER_PATH  = os.path.join(_DATA_DIR, 'krx_all_tickers.json')
 
 # 최초 배포 시: 번들 파일이 볼륨에 없으면 복사
+# 또는 볼륨 종목 DB가 비어 있으면(수집 실패로 0개 저장된 사고) 번들 파일로 복구
 _LOCAL_DATA = os.path.join(os.path.dirname(__file__), 'data')
-for _fname in ('krx_tickers.json', 'krx_all_tickers.json'):
+
+
+def _ticker_db_count(path):
+    """종목 DB 파일의 종목 수. 없거나 깨졌으면 0."""
+    try:
+        with open(path, encoding='utf-8') as f:
+            return len(json.load(f))
+    except Exception:
+        return 0
+
+
+for _fname, _min_count in (('krx_tickers.json', 600), ('krx_all_tickers.json', 2000)):
     _vol = os.path.join(_DATA_DIR, _fname)
     _loc = os.path.join(_LOCAL_DATA, _fname)
-    if not os.path.exists(_vol) and os.path.exists(_loc):
+    if _vol == _loc or not os.path.exists(_loc):
+        continue
+    _vol_n = _ticker_db_count(_vol)
+    if _vol_n < _min_count and _ticker_db_count(_loc) >= _min_count:
         import shutil as _shutil
         _shutil.copy2(_loc, _vol)
+        print(f'[종목DB복구] {_fname}: 볼륨 {_vol_n}개 → 번들 파일로 복구')
 
 def _load_cache(path):
     """JSON 캐시 파일을 읽어 반환. 파일이 없으면 None, 읽기 오류면 로그 남기고 None."""
