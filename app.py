@@ -371,19 +371,35 @@ def _auto_build_cache():
             print(f'캐시 빌드 오류: {e}')
             return
     # 결과 캐시가 비었으면(또는 0건) 스캔 트리거 — 빌드를 새로 했든 안 했든 항상 점검
+    # (클린 리셋으로 스캔 결과 JSON이 지워진 뒤 복구되지 않는 것을 막는다)
     try:
-        surge = _load_surge_cache()
-        if not surge or (not surge.get('bounce') and not surge.get('results')):
-            threading.Thread(target=_run_surge_scan, daemon=True).start()
-        buy = _load_buy_candidate_cache()
-        if not buy or not buy.get('results'):
-            threading.Thread(target=_run_buy_candidate_scan, daemon=True).start()
-        surge_buy = _load_surge_buy_cache()
-        if not surge_buy or not surge_buy.get('results'):
-            threading.Thread(target=_run_surge_buy_scan, daemon=True).start()
-        pre_surge = _load_pre_surge_cache()
-        if not pre_surge or not pre_surge.get('results'):
-            threading.Thread(target=_run_pre_surge_scan, daemon=True).start()
+        pending = []
+        for label, loader, runner, keys in (
+            ('반등/급등',      _load_surge_cache,         _run_surge_scan,         ('bounce', 'results')),
+            ('매수후보',       _load_buy_candidate_cache, _run_buy_candidate_scan, ('results',)),
+            ('급등주매수후보',  _load_surge_buy_cache,     _run_surge_buy_scan,     ('results',)),
+            ('선취후보',       _load_pre_surge_cache,     _run_pre_surge_scan,     ('results',)),
+            ('추천종목',       _load_recommend_cache,     _run_recommend_scan,     ('results',)),
+            ('수급주도',       _load_supply_cache,        _run_supply_scan,        ('results',)),
+            ('과매도/과매수',   _load_osc_cache,           _run_osc_scan,           ('oversold', 'overbought')),
+        ):
+            cache = loader()
+            if not cache or not any(cache.get(k) for k in keys):
+                pending.append((label, runner))
+
+        if pending:
+            print('[스캔트리거] 결과 없는 스캔: ' + ', '.join(l for l, _ in pending))
+
+            def _run_pending():
+                # 순차 실행 — 7개를 동시에 돌리면 외부 API 호출이 몰려 느려지고 실패한다
+                for label, runner in pending:
+                    try:
+                        print(f'[스캔트리거] {label} 시작')
+                        runner()
+                    except Exception as e:
+                        print(f'[스캔트리거] {label} 오류: {e}')
+
+            threading.Thread(target=_run_pending, daemon=True).start()
     except Exception as e:
         print(f'스캔 트리거 오류: {e}')
 
