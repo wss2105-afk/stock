@@ -1,6 +1,6 @@
 import requests
 from bs4 import BeautifulSoup
-from pykrx import stock
+from analysis.krx_safe_import import stock   # pykrx import 시 자동 로그인 크래시 방지
 from datetime import datetime, timedelta
 
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
