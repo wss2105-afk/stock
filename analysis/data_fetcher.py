@@ -1,4 +1,4 @@
-from analysis.krx_safe_import import stock   # pykrx import 시 자동 로그인 크래시 방지
+from analysis.krx_safe_import import stock, get_krx_credentials   # pykrx 자동 로그인 차단
 import pandas as pd
 from datetime import datetime, timedelta
 import json
@@ -21,8 +21,7 @@ def _ensure_krx_auth():
         if elapsed < _KRX_AUTH_RETRY_SEC:
             return
     try:
-        krx_id = os.getenv('KRX_ID', '')
-        krx_pw = os.getenv('KRX_PW', '')
+        krx_id, krx_pw = get_krx_credentials()
         if not krx_id or not krx_pw:
             _krx_auth_failed_at = datetime.now()
             return

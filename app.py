@@ -1672,8 +1672,8 @@ def krx_test():
     from pykrx.website.comm import webio as _webio
     from pykrx.website.comm.auth import build_krx_session
     from datetime import datetime, timedelta
-    krx_id = os.getenv('KRX_ID', '')
-    krx_pw = os.getenv('KRX_PW', '')
+    from analysis.krx_safe_import import get_krx_credentials
+    krx_id, krx_pw = get_krx_credentials()   # 환경변수가 아닌 보관소에서 조회
     # 인증 후 pykrx 내부 세션에 주입
     auth_ok = False
     auth_msg = ''
